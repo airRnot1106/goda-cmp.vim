@@ -575,6 +575,9 @@ A UI may implement more, too:
 	Skipper		SkipCompletion: tell a change the UI made itself
 			(inserting the selected item) from typing; the
 			request is dropped
+	ContextHider	HideFor: close the popup for a request, unless the
+			request is no longer wanted (goda_cmp#_fresh() says
+			so)
 	InfoUpdater	UpdateInfo: show what Resolve added to the item
 	ModesUI		Modes: the modes it can show candidates in, "i"
 			(insert mode), "c" (the command line) and "t" (a
@@ -586,8 +589,8 @@ The core never calls an extension's Vim script, and has no Vim script of its
 own for any UI: an extension calls the editor itself, through the Host it is
 given.  A UI with Vim script of its own (`autoload/goda_cmp/ui/{name}.vim`
 for the ones of this repository) reports back through these receivers:
-	goda_cmp#_fresh({r})		is the list {r} (with "seq" and "tick"
-					from the ShowRequest) still wanted?
+	goda_cmp#_fresh({r})		is the request {r} (with "seq" and
+					"tick" from its Context) still wanted?
 	goda_cmp#_select({item})	the user moved to {item}
 	goda_cmp#_done({item}, {reason})	the user accepted {item}
 					({reason} "cancel": dismissed)

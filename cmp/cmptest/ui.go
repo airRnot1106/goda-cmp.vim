@@ -10,7 +10,7 @@ import (
 // UI is a UI for tests. It calls Vim functions named after it,
 // "goda_cmp_testui#{name}#show", "#hide", "#skip", "#visible" and
 // "#update_info", which a Host fakes (or a test runtime defines, for a real
-// editor). It has every optional interface of a UI.
+// editor). It has every optional interface of a UI but cmp.ContextHider.
 type UI struct {
 	name  string
 	modes []string

@@ -252,7 +252,8 @@ func (e *engine) complete(ctx context.Context, h sdk.Host, params []any) (any, e
 	// A backspace closes the popup instead of completing again
 	// (BackspaceCompletion is off).
 	if backspace {
-		return nil, e.hideUI(ctx, h, ui)
+		e.hideUI(ctx, h, ui, &c)
+		return nil, nil
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -444,6 +445,17 @@ func logHide(u UI, err error) {
 	}
 }
 
+func hideFor(ctx context.Context, h sdk.Host, u UI, c *Context) (hidden bool) {
+	ch, ok := u.(ContextHider)
+	if !ok {
+		logHide(u, u.Hide(ctx, h))
+		return true
+	}
+	hidden, err := ch.HideFor(ctx, h, c)
+	logHide(u, err)
+	return hidden || err != nil
+}
+
 // gather gathers the candidates of the sources of a complete and shows them.
 func (e *engine) gather(ctx context.Context, h sdk.Host, c *Context, cfg Config, al aliases, ui UI, raw map[string]any) error {
 	g := &showing{e: e, ctx: ctx, h: h, c: c, cfg: cfg, al: al, ui: ui}
@@ -491,8 +503,9 @@ func (e *engine) listSources(cfg Config, al aliases) (map[string]Source, map[str
 }
 
 func (g *showing) hide(u UI) {
-	logHide(u, u.Hide(g.ctx, g.h))
-	g.e.setVisible(false)
+	if hideFor(g.ctx, g.h, u, g.c) {
+		g.e.setVisible(false)
+	}
 }
 
 // show shows a list of the items (none: hides the UI).
@@ -505,16 +518,25 @@ func (g *showing) show(items []Item, start int, final bool, pending []string) er
 	if !ok {
 		return nil
 	}
-	g.shown = len(items)
+	hidden := true
 	if len(items) == 0 {
-		g.e.setLast(nil)
-		g.e.notifyItems(g.ctx, g.h, g.c, 0, nil, nil)
-		g.hide(u)
+		hidden = hideFor(g.ctx, g.h, u, g.c)
 	}
 	if prev != nil && prev.Name() != u.Name() {
-		logHide(prev, prev.Hide(g.ctx, g.h))
+		hidden = hideFor(g.ctx, g.h, prev, g.c) && hidden
 	}
+	if !hidden {
+		g.restoreShown(prev)
+		return nil
+	}
+	if g.ctx.Err() != nil {
+		return nil
+	}
+	g.shown = len(items)
 	if len(items) == 0 {
+		g.e.setVisible(false)
+		g.e.setLast(nil)
+		g.e.notifyItems(g.ctx, g.h, g.c, 0, nil, nil)
 		return nil
 	}
 	items = g.e.remember(g.c, g.cfg.timeout(), u, items, g.srcs, g.previews)
@@ -574,6 +596,14 @@ func (g *showing) swapShown(u UI, items bool) (prev UI, ok bool) {
 		e.shownUI = u
 	}
 	return prev, true
+}
+
+func (g *showing) restoreShown(u UI) {
+	g.e.mu.Lock()
+	defer g.e.mu.Unlock()
+	if g.ctx.Err() == nil {
+		g.e.shownUI = u
+	}
 }
 
 // keepManual remembers a manual completion that showed items, for the
@@ -961,22 +991,40 @@ func (e *engine) hide(ctx context.Context, h sdk.Host, params []any) (any, error
 	return nil, ui.Hide(ctx, h)
 }
 
-// hideUI stops the completion and closes the popup of ui.
-func (e *engine) hideUI(ctx context.Context, h sdk.Host, ui UI) error {
-	e.stop()
-	e.hideShownUI(ctx, h, ui)
-	return ui.Hide(ctx, h)
+func (e *engine) hideUI(ctx context.Context, h sdk.Host, ui UI, c *Context) {
+	e.cancelRunning()
+	e.mu.Lock()
+	prev := e.shownUI
+	e.mu.Unlock()
+	hidden := hideFor(ctx, h, ui, c)
+	if prev != nil && prev.Name() != ui.Name() {
+		hidden = hideFor(ctx, h, prev, c) && hidden
+	}
+	if hidden {
+		e.mu.Lock()
+		e.shownUI = nil
+		e.mu.Unlock()
+		e.forgetList()
+	}
 }
 
 // stop cancels the running completion and forgets the list shown.
 func (e *engine) stop() {
+	e.cancelRunning()
+	e.forgetList()
+}
+
+func (e *engine) cancelRunning() {
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	if e.cancel != nil {
 		e.cancel()
 		e.cancel = nil
 	}
 	e.cancelSelect()
-	e.mu.Unlock()
+}
+
+func (e *engine) forgetList() {
 	e.setVisible(false)
 	e.setLast(nil)
 }

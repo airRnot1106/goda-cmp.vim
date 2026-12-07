@@ -21,6 +21,17 @@ type Skipper interface {
 	SkipCompletion(ctx context.Context, h sdk.Host, c *Context) (bool, error)
 }
 
+// ContextHider is implemented by UIs that can tell whether the request that
+// closes their popup is still wanted. The user may insert an item before the
+// editor gets the call, and pum.vim accepts an inserted item when it closes.
+// The engine calls HideFor when the request c closes the popup, and Hide when
+// the popup must close in any case, as for goda_cmp#hide(). HideFor leaves the
+// popup open and returns false when goda_cmp#_fresh() says that c is no longer
+// wanted.
+type ContextHider interface {
+	HideFor(ctx context.Context, h sdk.Host, c *Context) (bool, error)
+}
+
 // ModesUI is implemented by UIs that can show candidates outside insert mode.
 // Modes lists the modes (Context.Mode) the UI can show candidates in: "i"
 // (insert mode), "c" (the command line, goda_cmp#enable_cmdline()) and "t" (a

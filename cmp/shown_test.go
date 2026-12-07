@@ -3,6 +3,8 @@ package cmp_test
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"testing"
 
@@ -87,4 +89,86 @@ func TestSupersededShowsNothing(t *testing.T) {
 	if n < 2 || log[n-2] != "inline#hide" || log[n-1] != "pum#show@4" {
 		t.Errorf("calls = %q, want inline#hide, pum#show@4 at the end", log)
 	}
+}
+
+type requestUI struct {
+	cmptest.UI
+	wantedSeq *int64
+}
+
+func (u requestUI) HideFor(ctx context.Context, h sdk.Host, c *cmp.Context) (bool, error) {
+	if c.Seq != *u.wantedSeq {
+		return false, nil
+	}
+	return true, u.Hide(ctx, h)
+}
+
+func TestUnwantedRequestLeavesThePopupOpen(t *testing.T) {
+	var wantedSeq int64
+	b := cmp.New().
+		AddUI(requestUI{cmptest.NewUI("pum"), &wantedSeq}).
+		AddUI(requestUI{cmptest.NewUI("inline"), &wantedSeq}).
+		AddSource(fakeSource{name: "a", items: []string{"from_a"}}).
+		AddSource(fakeSource{name: "none"}).
+		PatchGlobal(cmp.Config{
+			UI:      "pum",
+			Sources: []string{"a"},
+			DynamicUI: func(_ context.Context, _ sdk.Host, a cmp.DynamicUIArgs) (string, error) {
+				if a.Context.Seq == 1 {
+					return "inline", nil
+				}
+				return "", nil
+			},
+		})
+	p, err := b.Plugin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := cmptest.Lines()
+	var log []string
+	for _, name := range []string{"pum#show", "pum#hide", "inline#show", "inline#hide"} {
+		h.Funcs["goda_cmp_testui#"+name] = func(...any) (any, error) {
+			log = append(log, name)
+			return nil, nil
+		}
+	}
+	step := func(seq int64, wanted bool, more map[string]any, want ...string) {
+		t.Helper()
+		log = nil
+		wantedSeq = seq
+		if !wanted {
+			wantedSeq++
+		}
+		c := ctxMap(seq, "f", "")
+		maps.Copy(c, more)
+		if _, err := p.Handlers()["complete"](context.Background(), h, []any{c}); err != nil {
+			t.Fatal(err)
+		}
+		cmptest.Wait(p)
+		if !slices.Equal(log, want) {
+			t.Errorf("request %d: calls = %q, want %q", seq, log, want)
+		}
+	}
+	showAgain := func(ui string) {
+		t.Helper()
+		log = nil
+		if _, err := p.Handlers()["show"](context.Background(), h, []any{ui}); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{ui + "#show"}; !slices.Equal(log, want) {
+			t.Errorf("show %s: calls = %q, want %q", ui, log, want)
+		}
+	}
+	none := map[string]any{"patches": map[string]any{"global": map[string]any{"sources": []any{"none"}}}}
+	backspace := map[string]any{"backspace": true}
+
+	step(1, true, nil, "inline#show")
+	step(2, false, none)
+	showAgain("inline")
+	step(3, true, nil, "inline#hide", "pum#show")
+	step(4, false, backspace)
+	showAgain("pum")
+	step(5, true, none, "pum#hide")
+	step(6, true, nil, "pum#show")
+	step(7, true, backspace, "pum#hide")
 }
